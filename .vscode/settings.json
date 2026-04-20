@@ -3,7 +3,6 @@
     // The build is managed by PlatformIO, which sets IDF_PATH itself.
     "cmake.configureOnOpen": false,
     "cmake.ignoreCMakeListsMissing": true,
-    "cmake.autoConfigureWorkspace": false,
     "cmake.configureOnEdit": false,
     "cmake.enableAutomaticKitScan": false,
 
