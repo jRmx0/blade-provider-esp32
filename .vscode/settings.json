@@ -1,0 +1,6 @@
+{
+    // Prevent CMake Tools from trying to configure this project directly.
+    // The build is managed by PlatformIO, which sets IDF_PATH itself.
+    "cmake.configureOnOpen": false,
+    "cmake.ignoreCMakeListsMissing": true
+}
