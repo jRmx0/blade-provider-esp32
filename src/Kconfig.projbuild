@@ -1,5 +1,11 @@
 menu "WiFi + LED Configuration"
 
+    config HTTP_SERVICE_NAME
+        string "HTTP service name"
+        default "blade-provider-esp32"
+        help
+            Name returned in the HTTP service-discovery and health responses.
+
     config WIFI_SSID
         string "WiFi SSID"
         default "myssid"
