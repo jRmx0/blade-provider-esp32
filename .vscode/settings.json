@@ -5,5 +5,8 @@
     "cmake.ignoreCMakeListsMissing": true,
     "cmake.autoConfigureWorkspace": false,
     "cmake.configureOnEdit": false,
-    "cmake.enableAutomaticKitScan": false
+    "cmake.enableAutomaticKitScan": false,
+
+    // Use Microsoft C/C++ IntelliSense (configured by PlatformIO via c_cpp_properties.json)
+    "C_Cpp.intelliSenseEngine": "default"
 }
