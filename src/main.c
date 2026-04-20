@@ -1,6 +1,7 @@
 #include "led.h"
 #include "wifi.h"
 #include "http_server.h"
+#include "provider.h"
 #include "nvs_flash.h"
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +18,7 @@ void app_main(void)
 
     led_init();
     wifi_init_sta();
+    provider_init();
     http_server_start();
     xTaskCreate(led_task, "led_task", 2048, NULL, 5, NULL);
 }
