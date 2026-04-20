@@ -153,6 +153,13 @@ char *hc_strndup(const char *str, size_t n);
  */
 long get_mem_usage(void);
 
+/**
+ * @brief Return the total heap capacity in bytes.
+ *
+ * @return Total heap size in bytes via heap_caps_get_total_size(MALLOC_CAP_DEFAULT).
+ */
+size_t hc_get_total_heap(void);
+
 /* ---- tracking API ---- */
 
 /**

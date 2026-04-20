@@ -95,7 +95,7 @@ char *bcd_run_compute(const char *input_environment_json)
 	{
 		/* Hook cJSON so its internal allocations go through heap_caps and
 		 * are captured alongside the cvector tracking samples. */
-		cJSON_Hooks hooks = { hc_malloc, hc_free };
+		cJSON_Hooks hooks = {hc_malloc, hc_free};
 		cJSON_InitHooks(&hooks);
 
 		hc_free_tracking_data();
@@ -113,7 +113,8 @@ char *bcd_run_compute(const char *input_environment_json)
 	if (!bcd_check_request_json(input_environment_json, &environment, &check_result))
 	{
 		hc_tracking_enable();
-		if (track_memory_usage) cJSON_InitHooks(NULL);
+		if (track_memory_usage)
+			cJSON_InitHooks(NULL);
 		return bcd_create_error_json(check_result.code, check_result.message);
 	}
 
@@ -131,9 +132,9 @@ char *bcd_run_compute(const char *input_environment_json)
 	{
 		/* All compute data and environment polygons have now been freed via
 		 * hc_free. Snapshot captures the full arc including the drop. */
-		long   *samples  = hc_get_tracking_data();
-		size_t  count    = hc_get_tracking_count();
-		long    baseline = hc_get_baseline();
+		long *samples = hc_get_tracking_data();
+		size_t count = hc_get_tracking_count();
+		long baseline = hc_get_baseline();
 		hc_tracking_disable();
 
 		/* Only attach performance to successful results. */
@@ -156,6 +157,12 @@ char *bcd_run_compute(const char *input_environment_json)
 			cJSON_AddNumberToObject(baseline_metric, "id", 2);
 			cJSON_AddNumberToObject(baseline_metric, "value", (double)baseline / BYTES_PER_KB);
 			cJSON_AddItemToArray(metrics_arr, baseline_metric);
+
+			/* id=3 Total heap capacity — constant ceiling of available heap in KB. */
+			cJSON *total_heap_metric = cJSON_CreateObject();
+			cJSON_AddNumberToObject(total_heap_metric, "id", 3);
+			cJSON_AddNumberToObject(total_heap_metric, "value", (double)hc_get_total_heap() / BYTES_PER_KB);
+			cJSON_AddItemToArray(metrics_arr, total_heap_metric);
 
 			cJSON_AddItemToObject(root, "performance", perf);
 		}

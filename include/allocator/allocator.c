@@ -133,6 +133,11 @@ long get_mem_usage(void)
     return (long)(total - free);
 }
 
+size_t hc_get_total_heap(void)
+{
+    return heap_caps_get_total_size(MALLOC_CAP_DEFAULT);
+}
+
 /* --------------------------------------------------------------------------
  * Tracking state
  * -------------------------------------------------------------------------- */
