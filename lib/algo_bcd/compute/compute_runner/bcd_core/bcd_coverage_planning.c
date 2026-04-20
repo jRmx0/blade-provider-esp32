@@ -1,6 +1,6 @@
 #include <stdio.h>
 #include <stdbool.h>
-#include "../../../../../../dependencies/cvector/cvector.h"
+#include "cvector/cvector.h"
 #include "bcd_coverage_planning.h"
 
 // COMPUTE_BCD_PATH_LIST

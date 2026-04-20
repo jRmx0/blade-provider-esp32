@@ -5,6 +5,15 @@
    via `build_flags = -I include` in platformio.ini. */
 #include "cJSON/cJSON.c"
 
+/* Heap-caps-backed allocator with memory-usage tracking.
+   Must be included after cJSON so the cvector macros (defined in allocator.h)
+   redirect cvector's allocations to hc_malloc/hc_free. */
+#include "allocator/allocator.c"
+
+/* Dispatcher — routes API requests to algorithm implementations.
+   Pulls in algo_bcd as a unity build via its own #include chain. */
+#include "../dispatcher/dispatcher.c"
+
 #include "esp_random.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -43,82 +52,17 @@ typedef struct
 
 static const algorithm_info_t s_algorithms[] = {
     /* ── Add new algorithms here ─────────────────────────────────── */
-    {1, "Placeholder Algorithm"},
+    {1, "Boustrophedon Cellular Decomposition"},
     /* ──────────────────────────────────────────────────────────────  */
 };
 
 #define ALGORITHM_COUNT ((int)(sizeof(s_algorithms) / sizeof(s_algorithms[0])))
 
 /* ------------------------------------------------------------------ */
-/* Metadata JSON (static compile-time constant)                        */
-/*                                                                     */
-/* All 18 point-vertex attributes are present for the Line layer, and  */
-/* all 8 line-edge/arrow attributes. null defaultValues are JSON null. */
+/* Metadata JSON (lazily built from the dispatcher on first request)   */
 /* ------------------------------------------------------------------ */
 
-static const char s_metadata_json[] =
-    "{"
-    "\"algorithms\":["
-    "{"
-    "\"id\":1,"
-    "\"name\":\"Placeholder Algorithm\","
-    "\"parameters\":["
-    "{"
-    "\"id\":1,"
-    "\"name\":\"spacing\","
-    "\"paramType\":\"Decimal\","
-    "\"defaultValue\":\"15\","
-    "\"minValue\":0,"
-    "\"section\":\"General\""
-    "}"
-    "],"
-    "\"layers\":["
-    "{"
-    "\"id\":1,"
-    "\"computeLayer\":\"segments\","
-    "\"name\":\"Coverage Path\","
-    "\"layerType\":\"Line\","
-    "\"style\":{"
-    "\"generalStyleAttributes\":["
-    "{\"key\":\"Visible\",\"styleType\":\"Boolean\",\"defaultValue\":\"true\"},"
-    "{\"key\":\"Z-Index\",\"styleType\":\"Integer\",\"defaultValue\":\"100\"}"
-    "],"
-    "\"pointStyleAttributes\":["
-    "{\"key\":\"Point Shape\",\"styleType\":\"PointShapeEnum\",\"defaultValue\":\"circle\"},"
-    "{\"key\":\"Point Radius\",\"styleType\":\"Pixels\",\"defaultValue\":\"4\"},"
-    "{\"key\":\"Point Overlap Spacing\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Point Overlap Layout\",\"styleType\":\"OverlapLayoutEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point Border Color\",\"styleType\":\"Color\",\"defaultValue\":null},"
-    "{\"key\":\"Point Border Width\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Point Border Style\",\"styleType\":\"StrokeStyleEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point Fill Color\",\"styleType\":\"Color\",\"defaultValue\":\"#60a5fa\"},"
-    "{\"key\":\"Point ID Color\",\"styleType\":\"Color\",\"defaultValue\":null},"
-    "{\"key\":\"Point ID Font Size\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Point ID Font Weight\",\"styleType\":\"FontWeightEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point ID Placement\",\"styleType\":\"PlacementEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point ID Offset\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Point Label Color\",\"styleType\":\"Color\",\"defaultValue\":null},"
-    "{\"key\":\"Point Label Font Size\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Point Label Font Weight\",\"styleType\":\"FontWeightEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point Label Placement\",\"styleType\":\"PlacementEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Point Label Offset\",\"styleType\":\"Pixels\",\"defaultValue\":null}"
-    "],"
-    "\"lineStyleAttributes\":["
-    "{\"key\":\"Line Edge Color\",\"styleType\":\"Color\",\"defaultValue\":\"#60a5fa\"},"
-    "{\"key\":\"Line Edge Width\",\"styleType\":\"Pixels\",\"defaultValue\":\"2\"},"
-    "{\"key\":\"Line Edge Style\",\"styleType\":\"StrokeStyleEnum\",\"defaultValue\":\"solid\"},"
-    "{\"key\":\"Line Arrow Start\",\"styleType\":\"LineArrowStartEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Line Arrow End\",\"styleType\":\"LineArrowEndEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Line Arrow Mid\",\"styleType\":\"LineArrowMidEnum\",\"defaultValue\":null},"
-    "{\"key\":\"Line Arrow Mid Spacing\",\"styleType\":\"Pixels\",\"defaultValue\":null},"
-    "{\"key\":\"Line Arrow Size\",\"styleType\":\"Pixels\",\"defaultValue\":null}"
-    "]"
-    "}"
-    "}"
-    "]"
-    "}"
-    "]"
-    "}";
+static char *s_metadata_json_cache = NULL;
 
 /* ------------------------------------------------------------------ */
 /* Job store                                                           */
@@ -146,6 +90,8 @@ typedef struct
     char request_id[REQUEST_ID_MAX];
     char error_code[ERR_CODE_MAX];
     char error_message[ERR_MSG_MAX];
+    char *body;        /* heap-allocated copy of the raw request body  */
+    char *result_json; /* heap-allocated dispatcher result (completed) */
 } compute_job_t;
 
 static compute_job_t s_jobs[MAX_JOBS];
@@ -205,39 +151,15 @@ static const char *status_string(job_status_t s)
 }
 
 /* ------------------------------------------------------------------ */
-/* Algorithm stubs — wire up real implementations here                */
+/* Job slot helpers                                                    */
 /* ------------------------------------------------------------------ */
 
-/*
- * placeholder_algorithm_run
- * ─────────────────────────
- * Called by the worker task while the job is in RUNNING state.
- * The function must set job->status to JOB_STATUS_COMPLETED or
- * JOB_STATUS_FAILED before returning, then fill the respective fields:
- *
- *   Completed: nothing extra (result is built from empty stubs for now).
- *   Failed:    fill job->error_code and job->error_message.
- *
- * When wiring in a real algorithm, replace this body or dispatch to the
- * appropriate implementation based on job->algorithm_id.
- */
-static void placeholder_algorithm_run(compute_job_t *job)
+/* Free heap-allocated fields and zero the slot. */
+static void clear_job_slot(int slot)
 {
-    /* TODO: dispatch to real algorithm implementation based on job->algorithm_id.
-       Available inputs (already copied into *job at call time):
-         job->algorithm_id, job->algorithm_name, job->request_id / has_request_id.
-       The full request body (environment + parameters) is not stored here;
-       extend compute_job_t and provider_submit_job() to persist it as needed. */
-
-    /* Stub: succeed immediately with empty path plan. */
-    job->status = JOB_STATUS_COMPLETED;
-
-    /* Example failure path (uncomment to test):
-    snprintf(job->error_code,    ERR_CODE_MAX, "not_implemented");
-    snprintf(job->error_message, ERR_MSG_MAX,
-             "Compute path is not yet wired. Validation passed, stub only.");
-    job->status = JOB_STATUS_FAILED;
-    */
+    free(s_jobs[slot].body);
+    free(s_jobs[slot].result_json);
+    memset(&s_jobs[slot], 0, sizeof(s_jobs[slot]));
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,25 +182,62 @@ static void compute_worker_task(void *arg)
         xSemaphoreTake(s_jobs_mutex, portMAX_DELAY);
         s_jobs[slot].status = JOB_STATUS_RUNNING;
         iso_timestamp(s_jobs[slot].started_at, TIMESTAMP_LEN);
-        /* Take a local copy so we can run the algorithm outside the lock */
+        /* Take a local copy so we can run the algorithm outside the lock.
+           body pointer is shared — the slot stays RUNNING so it won't be
+           evicted, keeping the pointer valid for the duration of the call. */
         compute_job_t local = s_jobs[slot];
         xSemaphoreGive(s_jobs_mutex);
 
-        /* Default outcome before calling algorithm */
-        local.status = JOB_STATUS_COMPLETED;
+        /* Dispatch to the algorithm via the dispatcher */
+        char *result_json = dispatch_compute_json(local.body);
 
-        /* Run the algorithm (placeholder or real) */
-        placeholder_algorithm_run(&local);
+        job_status_t outcome  = JOB_STATUS_COMPLETED;
+        char err_code[ERR_CODE_MAX]   = {0};
+        char err_msg[ERR_MSG_MAX]     = {0};
+
+        if (result_json == NULL)
+        {
+            outcome = JOB_STATUS_FAILED;
+            snprintf(err_code, ERR_CODE_MAX, "internal_error");
+            snprintf(err_msg,  ERR_MSG_MAX,  "Dispatcher returned no result.");
+        }
+        else
+        {
+            /* Check whether the dispatcher itself returned an error JSON */
+            cJSON *r = cJSON_Parse(result_json);
+            const cJSON *status_node = cJSON_GetObjectItemCaseSensitive(r, "status");
+            if (cJSON_IsString(status_node) &&
+                strcmp(cJSON_GetStringValue(status_node), "error") == 0)
+            {
+                outcome = JOB_STATUS_FAILED;
+                const cJSON *code_node = cJSON_GetObjectItemCaseSensitive(r, "code");
+                const cJSON *msg_node  = cJSON_GetObjectItemCaseSensitive(r, "message");
+                if (cJSON_IsString(code_node))
+                    snprintf(err_code, ERR_CODE_MAX, "%s", cJSON_GetStringValue(code_node));
+                if (cJSON_IsString(msg_node))
+                    snprintf(err_msg,  ERR_MSG_MAX,  "%s", cJSON_GetStringValue(msg_node));
+                dispatch_string_free(result_json);
+                result_json = NULL;
+            }
+            cJSON_Delete(r);
+        }
 
         /* Write outcome back */
         xSemaphoreTake(s_jobs_mutex, portMAX_DELAY);
-        s_jobs[slot].status = local.status;
-        s_jobs[slot].error_code[0] = '\0';
+        s_jobs[slot].status = outcome;
+        s_jobs[slot].error_code[0]    = '\0';
         s_jobs[slot].error_message[0] = '\0';
-        if (local.status == JOB_STATUS_FAILED)
+        /* Free the body now that computation is done */
+        free(s_jobs[slot].body);
+        s_jobs[slot].body = NULL;
+        if (outcome == JOB_STATUS_COMPLETED)
         {
-            snprintf(s_jobs[slot].error_code, ERR_CODE_MAX, "%s", local.error_code);
-            snprintf(s_jobs[slot].error_message, ERR_MSG_MAX, "%s", local.error_message);
+            s_jobs[slot].result_json = result_json;
+        }
+        else
+        {
+            snprintf(s_jobs[slot].error_code,    ERR_CODE_MAX, "%s", err_code);
+            snprintf(s_jobs[slot].error_message, ERR_MSG_MAX,  "%s", err_msg);
         }
         iso_timestamp(s_jobs[slot].completed_at, TIMESTAMP_LEN);
         xSemaphoreGive(s_jobs_mutex);
@@ -309,7 +268,11 @@ void provider_init(void)
 
 const char *provider_get_metadata_json(void)
 {
-    return s_metadata_json;
+    if (s_metadata_json_cache == NULL)
+    {
+        s_metadata_json_cache = dispatch_metadata_json();
+    }
+    return s_metadata_json_cache ? s_metadata_json_cache : "{}";
 }
 
 void provider_get_algorithms_json(char *out, size_t len)
@@ -428,8 +391,10 @@ int provider_submit_job(const char *body,
         return 503;
     }
 
+    /* Free any heap resources in the evicted/cleared slot */
+    clear_job_slot(slot);
+
     compute_job_t *job = &s_jobs[slot];
-    memset(job, 0, sizeof(*job));
     generate_uuid(job->job_id);
     job->status = JOB_STATUS_QUEUED;
     job->algorithm_id = algorithm_id;
@@ -441,6 +406,19 @@ int provider_submit_job(const char *body,
         snprintf(job->request_id, REQUEST_ID_MAX, "%s", request_id);
     }
 
+    /* Heap-copy the raw request body so the worker can pass it to the dispatcher */
+    job->body = malloc(body_len + 1);
+    if (!job->body)
+    {
+        clear_job_slot(slot);
+        xSemaphoreGive(s_jobs_mutex);
+        snprintf(out_err_code, err_code_cap, "internal_error");
+        snprintf(out_err_msg,  err_msg_cap,  "Memory allocation failed.");
+        return 503;
+    }
+    memcpy(job->body, body, body_len);
+    job->body[body_len] = '\0';
+
     snprintf(out_job_id, JOB_ID_LEN + 1, "%s", job->job_id);
 
     xSemaphoreGive(s_jobs_mutex);
@@ -451,73 +429,99 @@ int provider_submit_job(const char *body,
     return 0;
 }
 
-int provider_get_job_json(const char *job_id,
-                          char *out_json, size_t out_len)
+char *provider_get_job_json(const char *job_id)
 {
     xSemaphoreTake(s_jobs_mutex, portMAX_DELAY);
-    compute_job_t job;
-    bool found = false;
+
+    /* Locate job and snapshot the fields we need */
+    job_status_t status = JOB_STATUS_EMPTY;
+    char job_id_buf[JOB_ID_LEN + 1]   = {0};
+    char algo_name[ALGO_NAME_MAX]      = {0};
+    char created_at[TIMESTAMP_LEN]     = {0};
+    char started_at[TIMESTAMP_LEN]     = {0};
+    char completed_at[TIMESTAMP_LEN]   = {0};
+    bool has_request_id                = false;
+    char request_id[REQUEST_ID_MAX]    = {0};
+    char error_code[ERR_CODE_MAX]      = {0};
+    char error_message[ERR_MSG_MAX]    = {0};
+    char *result_snapshot              = NULL;
+
     for (int i = 0; i < MAX_JOBS; i++)
     {
         if (s_jobs[i].status != JOB_STATUS_EMPTY &&
             strcmp(s_jobs[i].job_id, job_id) == 0)
         {
-            job = s_jobs[i];
-            found = true;
+            status         = s_jobs[i].status;
+            snprintf(job_id_buf,   sizeof(job_id_buf),   "%s", s_jobs[i].job_id);
+            snprintf(algo_name,    sizeof(algo_name),    "%s", s_jobs[i].algorithm_name);
+            snprintf(created_at,   sizeof(created_at),   "%s", s_jobs[i].created_at);
+            snprintf(started_at,   sizeof(started_at),   "%s", s_jobs[i].started_at);
+            snprintf(completed_at, sizeof(completed_at), "%s", s_jobs[i].completed_at);
+            has_request_id = s_jobs[i].has_request_id;
+            snprintf(request_id,   sizeof(request_id),  "%s", s_jobs[i].request_id);
+            snprintf(error_code,   sizeof(error_code),  "%s", s_jobs[i].error_code);
+            snprintf(error_message,sizeof(error_message),"%s",s_jobs[i].error_message);
+            /* Duplicate result string so we can release the mutex */
+            if (s_jobs[i].result_json)
+                result_snapshot = strdup(s_jobs[i].result_json);
             break;
         }
     }
     xSemaphoreGive(s_jobs_mutex);
 
-    if (!found)
+    if (status == JOB_STATUS_EMPTY)
     {
-        return 404;
+        return NULL; /* 404 */
     }
 
-    int n = 0;
+    /* Build the fixed-size header portion */
+    char header[512];
+    int n = snprintf(header, sizeof(header),
+                     "{\"jobId\":\"%s\",\"status\":\"%s\",\"algorithmName\":\"%s\","
+                     "\"createdAt\":\"%s\"",
+                     job_id_buf, status_string(status), algo_name, created_at);
 
-#define APPEND(...)                                               \
-    do                                                            \
-    {                                                             \
-        int _r = (int)out_len - n;                                \
-        if (_r > 0)                                               \
-            n += snprintf(out_json + n, (size_t)_r, __VA_ARGS__); \
-    } while (0)
+    if (started_at[0] != '\0')
+        n += snprintf(header + n, (int)sizeof(header) - n,
+                      ",\"startedAt\":\"%s\"", started_at);
+    if (completed_at[0] != '\0')
+        n += snprintf(header + n, (int)sizeof(header) - n,
+                      ",\"completedAt\":\"%s\"", completed_at);
+    if (has_request_id)
+        n += snprintf(header + n, (int)sizeof(header) - n,
+                      ",\"requestId\":\"%s\"", request_id);
 
-    APPEND("{\"jobId\":\"%s\",\"status\":\"%s\",\"algorithmName\":\"%s\","
-           "\"createdAt\":\"%s\"",
-           job.job_id, status_string(job.status),
-           job.algorithm_name, job.created_at);
-
-    if (job.started_at[0] != '\0')
+    /* Assemble the full response */
+    char *out = NULL;
+    if (status == JOB_STATUS_COMPLETED && result_snapshot)
     {
-        APPEND(",\"startedAt\":\"%s\"", job.started_at);
+        /* header + ",\"result\":" + result_json + "}" */
+        size_t total = (size_t)n + 11 + strlen(result_snapshot) + 2;
+        out = malloc(total);
+        if (out)
+            snprintf(out, total, "%s,\"result\":%s}", header, result_snapshot);
     }
-    if (job.completed_at[0] != '\0')
+    else if (status == JOB_STATUS_FAILED)
     {
-        APPEND(",\"completedAt\":\"%s\"", job.completed_at);
+        /* 36 literal chars + up to (ERR_CODE_MAX-1) + (ERR_MSG_MAX-1) + NUL */
+        char tail[ERR_CODE_MAX + ERR_MSG_MAX + 40];
+        snprintf(tail, sizeof(tail),
+                 ",\"error\":{\"code\":\"%s\",\"message\":\"%s\"}}",
+                 error_code, error_message);
+        size_t total = (size_t)n + strlen(tail) + 1;
+        out = malloc(total);
+        if (out)
+            snprintf(out, total, "%s%s", header, tail);
     }
-    if (job.has_request_id)
+    else
     {
-        APPEND(",\"requestId\":\"%s\"", job.request_id);
+        /* queued / running — no result yet */
+        size_t total = (size_t)n + 2;
+        out = malloc(total);
+        if (out)
+            snprintf(out, total, "%s}", header);
     }
 
-    if (job.status == JOB_STATUS_COMPLETED)
-    {
-        APPEND(",\"result\":{"
-               "\"coveragePathPlan\":{\"segments\":[]},"
-               "\"debug\":{\"layers\":[]}"
-               "}");
-    }
-    else if (job.status == JOB_STATUS_FAILED)
-    {
-        APPEND(",\"error\":{\"code\":\"%s\",\"message\":\"%s\"}",
-               job.error_code, job.error_message);
-    }
-
-    APPEND("}");
-
-#undef APPEND
-
-    return 0;
+    free(result_snapshot);
+    return out; /* caller must free; NULL means allocation failed */
 }

@@ -228,13 +228,12 @@ static esp_err_t compute_status_get_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
-    char json[768];
-    int rc = provider_get_job_json(job_id, json, sizeof(json));
+    char *json = provider_get_job_json(job_id);
 
     add_cors_headers(req);
     httpd_resp_set_type(req, "application/json");
 
-    if (rc == 404)
+    if (json == NULL)
     {
         httpd_resp_set_status(req, "404 Not Found");
         return httpd_resp_send(req,
@@ -243,7 +242,9 @@ static esp_err_t compute_status_get_handler(httpd_req_t *req)
                                HTTPD_RESP_USE_STRLEN);
     }
 
-    return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+    esp_err_t err = httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
+    free(json);
+    return err;
 }
 
 /* GET /favicon.ico — silence browser auto-requests */

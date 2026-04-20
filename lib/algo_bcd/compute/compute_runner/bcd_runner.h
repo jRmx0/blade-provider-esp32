@@ -4,7 +4,7 @@
 #define COVERAGE_PATH_PLANNING_H
 
 #include "../../internal.h"
-#include "../../../../../dependencies/cJSON/cJSON.h"
+#include "cJSON/cJSON.h"
 
 // Runs the BCD computation pipeline on a pre-validated, pre-parsed environment.
 // Returns a cJSON object owned by the caller; hand off to bcd_run_compute for

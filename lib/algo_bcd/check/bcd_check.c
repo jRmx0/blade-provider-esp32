@@ -3,8 +3,8 @@
 #include <string.h>
 
 #include "bcd_check.h"
-#include "../../../../dependencies/cJSON/cJSON.h"
-#include "../../../../dependencies/allocator/allocator.h"
+#include "cJSON/cJSON.h"
+#include "allocator/allocator.h"
 
 static void bcd_init_environment(input_environment_t *environment)
 {
@@ -193,7 +193,7 @@ static int bcd_build_edges(polygon_t *polygon)
 
 	if (polygon->edges != NULL)
 	{
-		va_free(polygon->edges);
+		hc_free(polygon->edges);
 		polygon->edges = NULL;
 		polygon->edge_count = 0;
 	}
@@ -203,7 +203,7 @@ static int bcd_build_edges(polygon_t *polygon)
 		return -2;
 	}
 
-	polygon_edge_t *edges = (polygon_edge_t *)va_malloc((size_t)polygon->vertex_count * sizeof(polygon_edge_t));
+	polygon_edge_t *edges = (polygon_edge_t *)hc_malloc((size_t)polygon->vertex_count * sizeof(polygon_edge_t));
 	if (edges == NULL)
 	{
 		return -3;
@@ -249,7 +249,7 @@ static bool bcd_parse_polygon(
 		return false;
 	}
 
-	point_t *parsed_vertices = (point_t *)va_malloc((size_t)vertex_count * sizeof(point_t));
+	point_t *parsed_vertices = (point_t *)hc_malloc((size_t)vertex_count * sizeof(point_t));
 	if (parsed_vertices == NULL)
 	{
 		bcd_set_result(result, false, "allocation_failed", "Failed to allocate polygon vertices.");
@@ -263,7 +263,7 @@ static bool bcd_parse_polygon(
 		const cJSON *y = cJSON_GetObjectItemCaseSensitive(point, "y");
 		if (!cJSON_IsObject(point) || !cJSON_IsNumber(x) || !cJSON_IsNumber(y))
 		{
-			va_free(parsed_vertices);
+			hc_free(parsed_vertices);
 			bcd_set_result(result, false, invalid_code, invalid_message);
 			return false;
 		}
@@ -280,7 +280,7 @@ static bool bcd_parse_polygon(
 
 	if (bcd_build_edges(polygon) != 0)
 	{
-		va_free(parsed_vertices);
+		hc_free(parsed_vertices);
 		polygon->vertices = NULL;
 		polygon->vertex_count = 0;
 		bcd_set_result(result, false, "allocation_failed", "Failed to allocate polygon edges.");
@@ -299,13 +299,13 @@ void free_polygon(polygon_t *polygon)
 
 	if (polygon->vertices != NULL)
 	{
-		va_free(polygon->vertices);
+		hc_free(polygon->vertices);
 		polygon->vertices = NULL;
 	}
 
 	if (polygon->edges != NULL)
 	{
-		va_free(polygon->edges);
+		hc_free(polygon->edges);
 		polygon->edges = NULL;
 	}
 
@@ -330,7 +330,7 @@ void free_input_environment(input_environment_t *environment)
 			free_polygon(&environment->obstacles[index]);
 		}
 
-		va_free(environment->obstacles);
+		hc_free(environment->obstacles);
 		environment->obstacles = NULL;
 	}
 
@@ -422,7 +422,7 @@ bool bcd_check_request_json(const char *request_json, input_environment_t *envir
 	int obstacle_count = cJSON_IsArray(obstacles) ? cJSON_GetArraySize(obstacles) : 0;
 	if (obstacle_count > 0)
 	{
-		environment->obstacles = (polygon_t *)va_calloc((size_t)obstacle_count, sizeof(polygon_t));
+		environment->obstacles = (polygon_t *)hc_calloc((size_t)obstacle_count, sizeof(polygon_t));
 		if (environment->obstacles == NULL)
 		{
 			cJSON_Delete(root);

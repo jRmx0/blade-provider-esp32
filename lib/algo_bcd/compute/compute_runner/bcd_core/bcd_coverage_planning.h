@@ -1,7 +1,7 @@
 #ifndef BCD_COVERAGE_H
 #define BCD_COVERAGE_H
 
-#include "../../../../../../dependencies/cvector/cvector.h"
+#include "cvector/cvector.h"
 #include "bcd_cell_computation.h"
 
 int compute_bcd_path_list(cvector_vector_type(bcd_cell_t) * cell_list,

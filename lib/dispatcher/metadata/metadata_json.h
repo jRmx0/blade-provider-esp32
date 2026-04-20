@@ -1,7 +1,7 @@
 #ifndef METADATA_JSON_H
 #define METADATA_JSON_H
 
-#include "../../../dependencies/cJSON/cjson.h"
+#include "cJSON/cJSON.h"
 
 static inline void metadata_add_parameter(
     cJSON *parameters,

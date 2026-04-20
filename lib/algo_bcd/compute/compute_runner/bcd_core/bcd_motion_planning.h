@@ -1,7 +1,7 @@
 #ifndef BCD_MOTION_H
 #define BCD_MOTION_H
 
-#include "../../../../../../dependencies/cvector/cvector.h"
+#include "cvector/cvector.h"
 #include "bcd_cell_computation.h"
 
 typedef struct

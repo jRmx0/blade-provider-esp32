@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include "../../../dependencies/cJSON/cJSON.h"
+#include "cJSON/cJSON.h"
 
 typedef struct
 {

@@ -1,7 +1,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include <math.h>
-#include "../../../../../../dependencies/cvector/cvector.h"
+#include "cvector/cvector.h"
 
 #include "bcd_cell_computation.h"
 #include "bcd_motion_planning.h"

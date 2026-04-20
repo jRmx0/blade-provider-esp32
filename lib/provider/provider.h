@@ -22,7 +22,7 @@ int provider_submit_job(const char  *body,
                         char        *out_err_code, size_t err_code_cap,
                         char        *out_err_msg,  size_t err_msg_cap);
 
-/* Serialise a job's current state to JSON into out_json (caller-supplied, out_len bytes).
-   Returns 0 on success, 404 when job_id is unknown. */
-int provider_get_job_json(const char *job_id,
-                          char       *out_json, size_t out_len);
+/* Serialise a job's current state to JSON.
+   Returns a heap-allocated string that the caller must free().
+   Returns NULL when the job_id is unknown (404) or on allocation failure. */
+char *provider_get_job_json(const char *job_id);

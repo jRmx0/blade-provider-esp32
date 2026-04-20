@@ -11,8 +11,8 @@
 
 #include "../internal.h"
 #include "../check/bcd_check.h"
-#include "../../../../dependencies/cJSON/cJSON.h"
-#include "../../../../dependencies/allocator/allocator.h"
+#include "cJSON/cJSON.h"
+#include "allocator/allocator.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -93,32 +93,32 @@ char *bcd_run_compute(const char *input_environment_json)
 
 	if (track_memory_usage)
 	{
-		/* Hook cJSON so its internal allocations go through VirtualAlloc and
+		/* Hook cJSON so its internal allocations go through heap_caps and
 		 * are captured alongside the cvector tracking samples. */
-		cJSON_Hooks hooks = { va_malloc, va_free };
+		cJSON_Hooks hooks = { hc_malloc, hc_free };
 		cJSON_InitHooks(&hooks);
 
-		va_free_tracking_data();
-		va_tracking_enable();
-		va_tracking_set_baseline();
+		hc_free_tracking_data();
+		hc_tracking_enable();
+		hc_tracking_set_baseline();
 	}
 	else
 	{
-		va_tracking_disable();
-		va_free_tracking_data();
+		hc_tracking_disable();
+		hc_free_tracking_data();
 	}
 
 	input_environment_t environment;
 	bcd_check_result_t check_result;
 	if (!bcd_check_request_json(input_environment_json, &environment, &check_result))
 	{
-		va_tracking_enable();
+		hc_tracking_enable();
 		if (track_memory_usage) cJSON_InitHooks(NULL);
 		return bcd_create_error_json(check_result.code, check_result.message);
 	}
 
 	/* Unhook cJSON before the compute pipeline so serialize_result_json
-	 * builds the result tree with CRT allocations. Only BCD algorithm
+	 * builds the result tree with standard allocations. Only BCD algorithm
 	 * data (cvectors, polygon arrays, check parse) appears in the
 	 * working-set arc; serialization overhead is excluded. */
 	if (track_memory_usage)
@@ -130,11 +130,11 @@ char *bcd_run_compute(const char *input_environment_json)
 	if (track_memory_usage)
 	{
 		/* All compute data and environment polygons have now been freed via
-		 * va_free. Snapshot captures the full arc including the drop. */
-		long   *samples  = va_get_tracking_data();
-		size_t  count    = va_get_tracking_count();
-		long    baseline = va_get_baseline();
-		va_tracking_disable();
+		 * hc_free. Snapshot captures the full arc including the drop. */
+		long   *samples  = hc_get_tracking_data();
+		size_t  count    = hc_get_tracking_count();
+		long    baseline = hc_get_baseline();
+		hc_tracking_disable();
 
 		/* Only attach performance to successful results. */
 		if (root != NULL && cJSON_GetObjectItemCaseSensitive(root, "coveragePathPlan") != NULL)
@@ -159,10 +159,10 @@ char *bcd_run_compute(const char *input_environment_json)
 
 			cJSON_AddItemToObject(root, "performance", perf);
 		}
-		va_free_tracking_data();
+		hc_free_tracking_data();
 	}
 
-	va_tracking_enable();
+	hc_tracking_enable();
 
 	/* cJSON is no longer hooked; result tree and output string are
 	 * CRT-backed and safe for the caller to free() directly. */
