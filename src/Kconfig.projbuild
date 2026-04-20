@@ -1,0 +1,21 @@
+menu "WiFi + LED Configuration"
+
+    config WIFI_SSID
+        string "WiFi SSID"
+        default "myssid"
+        help
+            SSID of the WiFi access point to connect to.
+
+    config WIFI_PASSWORD
+        string "WiFi Password"
+        default "mypassword"
+        help
+            Password of the WiFi access point.
+
+    config LED_GPIO_NUM
+        int "LED GPIO Number"
+        default 2
+        help
+            GPIO pin number connected to the status LED (active high).
+
+endmenu

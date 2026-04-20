@@ -1,0 +1,5 @@
+# WiFi + LED defaults — set your actual credentials here before building,
+# or run: pio run -t menuconfig
+CONFIG_WIFI_SSID="Karsiu36"
+CONFIG_WIFI_PASSWORD="nausode5305"
+CONFIG_LED_GPIO_NUM=2
