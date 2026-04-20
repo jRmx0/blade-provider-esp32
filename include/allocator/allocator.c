@@ -1,19 +1,18 @@
 /**
  * @file allocator.c
- * @brief VirtualAlloc-backed allocator implementation.
+ * @brief heap_caps-backed allocator implementation.
  *
  * Every public function in this translation unit calls the static helper
  * record_op() after it completes its primary work.  record_op() queries
- * the process working set and appends a baseline-relative sample to the
+ * the ESP-IDF heap and appends a baseline-relative sample to the
  * internal cvector.  The reentrancy guard inside record_op() is
  * necessary because cvector_push_back may itself invoke va_realloc,
  * which would otherwise recurse back into record_op() unboundedly.
  */
 #include "allocator.h"
-#include "../../dependencies/cvector/cvector.h"
+#include "../cvector/cvector.h"
+#include <esp_heap_caps.h>
 #include <string.h>
-#include <windows.h>
-#include <psapi.h>
 
 static void record_op(void);
 
@@ -23,48 +22,49 @@ static void record_op(void);
 
 void *va_malloc(size_t size)
 {
-    void *ptr = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    void *ptr = heap_caps_malloc(size, MALLOC_CAP_DEFAULT);
     record_op();
     return ptr;
 }
 
 void va_free(void *ptr)
 {
-    if (ptr) VirtualFree(ptr, 0, MEM_RELEASE);
+    if (ptr)
+        heap_caps_free(ptr);
     record_op();
 }
 
 void *va_calloc(size_t count, size_t size)
 {
-    /* MEM_COMMIT guarantees newly committed pages are zero-filled by the OS,
-     * so no explicit memset is needed here. */
-    void *ptr = VirtualAlloc(NULL, count * size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    /* heap_caps_calloc guarantees zero-filled memory, matching the
+     * previous MEM_COMMIT behaviour. */
+    void *ptr = heap_caps_calloc(count, size, MALLOC_CAP_DEFAULT);
     record_op();
     return ptr;
 }
 
 void *va_realloc(void *ptr, size_t new_size)
 {
-    if (!ptr) return va_malloc(new_size);
+    if (!ptr)
+        return va_malloc(new_size);
 
-    void *new_ptr = VirtualAlloc(NULL, new_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!new_ptr) return NULL;
+    void *new_ptr = heap_caps_malloc(new_size, MALLOC_CAP_DEFAULT);
+    if (!new_ptr)
+        return NULL;
     /* Snapshot 1 — peak: both the old and new regions are simultaneously
-     * resident, so working set is at its highest point. */
+     * allocated, so heap usage is at its highest point. */
     record_op();
 
-    /* VirtualQuery gives us the committed region size so we copy only what
-     * exists, capped at new_size to avoid an over-read. */
-    MEMORY_BASIC_INFORMATION mbi;
-    VirtualQuery(ptr, &mbi, sizeof(mbi));
-    size_t copy_size = mbi.RegionSize < new_size ? mbi.RegionSize : new_size;
+    /* heap_caps_get_allocated_size gives us the actual allocated block size
+     * so we copy only what exists, capped at new_size to avoid an over-read. */
+    size_t old_size = heap_caps_get_allocated_size(ptr);
+    size_t copy_size = old_size < new_size ? old_size : new_size;
     memcpy(new_ptr, ptr, copy_size);
-    /* Snapshot 2 — fault-in: the memcpy touches every new page, causing the
-     * OS to fault them into the working set. */
+    /* Snapshot 2 — copy: the memcpy has touched every new byte. */
     record_op();
 
-    VirtualFree(ptr, 0, MEM_RELEASE);
-    /* Snapshot 3 — settle: releasing the old region trims the working set;
+    heap_caps_free(ptr);
+    /* Snapshot 3 — settle: releasing the old block trims heap usage;
      * the delta should drop back toward the pre-realloc level. */
     record_op();
     return new_ptr;
@@ -97,10 +97,12 @@ void *va_memmove(void *dst, const void *src, size_t size)
 
 char *va_strdup(const char *str)
 {
-    if (!str) return NULL;
+    if (!str)
+        return NULL;
     size_t len = strlen(str) + 1;
-    char *dst = VirtualAlloc(NULL, len, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!dst) return NULL;
+    char *dst = heap_caps_malloc(len, MALLOC_CAP_DEFAULT);
+    if (!dst)
+        return NULL;
     memcpy(dst, str, len);
     record_op(); /* combined alloc + touch */
     return dst;
@@ -108,34 +110,16 @@ char *va_strdup(const char *str)
 
 char *va_strndup(const char *str, size_t n)
 {
-    if (!str) return NULL;
+    if (!str)
+        return NULL;
     size_t len = strnlen(str, n);
-    char *dst = VirtualAlloc(NULL, len + 1, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!dst) return NULL;
+    char *dst = heap_caps_malloc(len + 1, MALLOC_CAP_DEFAULT);
+    if (!dst)
+        return NULL;
     memcpy(dst, str, len);
     dst[len] = '\0';
     record_op(); /* combined alloc + touch */
     return dst;
-}
-
-/* --------------------------------------------------------------------------
- * VirtualAlloc-specific ops
- * -------------------------------------------------------------------------- */
-
-int va_decommit(void *ptr, size_t size)
-{
-    int ok = VirtualFree(ptr, size, MEM_DECOMMIT) != 0;
-    record_op();
-    return ok;
-}
-
-int va_protect(void *ptr, size_t size, DWORD flags, DWORD *old_protect)
-{
-    DWORD old = 0;
-    int ok = VirtualProtect(ptr, size, flags, &old) != 0;
-    if (old_protect) *old_protect = old;
-    record_op();
-    return ok;
 }
 
 /* --------------------------------------------------------------------------
@@ -144,19 +128,18 @@ int va_protect(void *ptr, size_t size, DWORD flags, DWORD *old_protect)
 
 long get_mem_usage(void)
 {
-    PROCESS_MEMORY_COUNTERS pmc;
-    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc)))
-        return (long)(pmc.WorkingSetSize);
-    return -1;
+    size_t total = heap_caps_get_total_size(MALLOC_CAP_DEFAULT);
+    size_t free = heap_caps_get_free_size(MALLOC_CAP_DEFAULT);
+    return (long)(total - free);
 }
 
 /* --------------------------------------------------------------------------
  * Tracking state
  * -------------------------------------------------------------------------- */
 
-static cvector(long) g_tracking_vec     = NULL;
-static int           g_tracking_enabled = 1;
-static long          g_baseline         = 0;
+static cvector(long) g_tracking_vec = NULL;
+static int g_tracking_enabled = 1;
+static long g_baseline = 0;
 
 /**
  * @brief Append a working-set snapshot to the tracking vector.
@@ -193,9 +176,9 @@ static void record_op(void)
  * Tracking API
  * -------------------------------------------------------------------------- */
 
-void va_tracking_enable(void)  { g_tracking_enabled = 1; }
+void va_tracking_enable(void) { g_tracking_enabled = 1; }
 void va_tracking_disable(void) { g_tracking_enabled = 0; }
-int  va_tracking_is_enabled(void) { return g_tracking_enabled; }
+int va_tracking_is_enabled(void) { return g_tracking_enabled; }
 
 void va_tracking_set_baseline(void)
 {
@@ -203,9 +186,9 @@ void va_tracking_set_baseline(void)
     g_baseline = (usage >= 0) ? usage : 0;
 }
 
-long va_get_baseline(void)         { return g_baseline; }
+long va_get_baseline(void) { return g_baseline; }
 
-long *va_get_tracking_data(void)   { return g_tracking_vec; }
+long *va_get_tracking_data(void) { return g_tracking_vec; }
 size_t va_get_tracking_count(void) { return cvector_size(g_tracking_vec); }
 
 long va_get_last_tracking_value(void)

@@ -1,23 +1,22 @@
 /**
  * @file allocator.h
- * @brief VirtualAlloc-backed allocator with memory-usage tracking.
+ * @brief heap_caps-backed allocator with memory-usage tracking.
  *
  * Provides drop-in replacements for the standard C heap functions
  * (malloc / free / calloc / realloc) that are implemented on top of the
- * Win32 VirtualAlloc / VirtualFree APIs.  Every allocation and memory
- * operation records a working-set snapshot into an internal cvector so
- * that callers can plot memory usage over time.
+ * ESP-IDF heap_caps APIs.  Every allocation and memory operation records
+ * a heap-usage snapshot into an internal cvector so that callers can
+ * plot memory usage over time.
  *
  * The cvector hook defines at the bottom of this header must be
  * included before cvector.h so that the vector used internally by the
- * tracking subsystem is itself backed by VirtualAlloc rather than the
- * CRT heap.
+ * tracking subsystem is itself backed by this allocator rather than
+ * the default heap.
  */
 #ifndef ALLOCATOR_H_
 #define ALLOCATOR_H_
 
 #include <stddef.h>
-#include <windows.h>
 
 /* ---- core allocators ---- */
 
@@ -40,7 +39,7 @@ void *va_malloc(size_t size);
  * @param ptr Pointer returned by va_malloc / va_calloc / va_realloc,
  *            or NULL.
  */
-void  va_free(void *ptr);
+void va_free(void *ptr);
 
 /**
  * @brief Allocate a zero-initialised array of @p count × @p size bytes.
@@ -143,46 +142,14 @@ char *va_strdup(const char *str);
  */
 char *va_strndup(const char *str, size_t n);
 
-/* ---- VirtualAlloc-specific ops ---- */
-
-/**
- * @brief Decommit a range of pages without releasing the reserved
- *        address space.
- *
- * Calls VirtualFree with MEM_DECOMMIT.  The virtual-address range
- * remains reserved and can be re-committed later without changing the
- * base pointer.
- *
- * @param ptr  Base address of the region to decommit (must be
- *             page-aligned).
- * @param size Number of bytes to decommit.
- * @return Non-zero on success, zero on failure.
- */
-int   va_decommit(void *ptr, size_t size);
-
-/**
- * @brief Change the access-protection flags of a memory region.
- *
- * Thin wrapper around VirtualProtect.
- *
- * @param ptr         Base address of the region (must be page-aligned).
- * @param size        Size of the region in bytes.
- * @param flags       New protection flags (e.g. PAGE_READONLY,
- *                    PAGE_READWRITE, PAGE_NOACCESS).
- * @param old_protect Receives the previous protection flags.  May be
- *                    NULL if the previous value is not needed.
- * @return Non-zero on success, zero on failure.
- */
-int   va_protect(void *ptr, size_t size, DWORD flags, DWORD *old_protect);
-
 /* ---- memory usage query ---- */
 
 /**
- * @brief Return the current working-set size of the process in bytes.
+ * @brief Return the current heap memory in use, in bytes.
  *
- * Uses GetProcessMemoryInfo / PROCESS_MEMORY_COUNTERS.
+ * Computed as total heap size minus free heap size via heap_caps APIs.
  *
- * @return Working-set size in bytes, or -1 if the query fails.
+ * @return Bytes currently allocated, or -1 if the query fails.
  */
 long get_mem_usage(void);
 
@@ -194,7 +161,7 @@ long get_mem_usage(void);
  * Recording is enabled by default at program start.  Each allocator
  * call appends one sample to the internal tracking vector.
  */
-void   va_tracking_enable(void);
+void va_tracking_enable(void);
 
 /**
  * @brief Disable working-set snapshot recording.
@@ -202,13 +169,13 @@ void   va_tracking_enable(void);
  * While disabled, allocator calls still perform their work but do not
  * append samples to the tracking vector.
  */
-void   va_tracking_disable(void);
+void va_tracking_disable(void);
 
 /**
  * @brief Return non-zero if tracking is currently enabled.
  * @return 1 if enabled, 0 if disabled.
  */
-int    va_tracking_is_enabled(void);
+int va_tracking_is_enabled(void);
 
 /**
  * @brief Capture the current working-set size as the baseline.
@@ -217,14 +184,14 @@ int    va_tracking_is_enabled(void);
  * this baseline (sample = working_set − baseline).  Call this once
  * before the code under measurement to normalise the series.
  */
-void   va_tracking_set_baseline(void);
+void va_tracking_set_baseline(void);
 
 /**
  * @brief Return the baseline working-set size captured by the most
  *        recent call to va_tracking_set_baseline().
  * @return Baseline in bytes, or 0 if no baseline has been set.
  */
-long   va_get_baseline(void);
+long va_get_baseline(void);
 
 /**
  * @brief Return a pointer to the raw tracking sample array.
@@ -237,7 +204,7 @@ long   va_get_baseline(void);
  *
  * @return Pointer to the first sample, or NULL if no samples exist.
  */
-long  *va_get_tracking_data(void);
+long *va_get_tracking_data(void);
 
 /**
  * @brief Return the number of samples currently in the tracking vector.
@@ -249,7 +216,7 @@ size_t va_get_tracking_count(void);
  * @brief Return the most recently recorded tracking sample.
  * @return Last sample value in bytes, or 0 if the vector is empty.
  */
-long   va_get_last_tracking_value(void);
+long va_get_last_tracking_value(void);
 
 /**
  * @brief Release the memory used by the internal tracking vector and
@@ -259,17 +226,17 @@ long   va_get_last_tracking_value(void);
  * va_get_tracking_count() returns 0.  Recording continues normally if
  * tracking is still enabled.
  */
-void   va_free_tracking_data(void);
+void va_free_tracking_data(void);
 
 /**
  * @note The defines below redirect the cvector library to use this
- * allocator instead of the CRT heap.  They must appear in this header
+ * allocator instead of the default heap.  They must appear in this header
  * (before any inclusion of cvector.h) so that the internal tracking
- * vector is itself backed by VirtualAlloc/VirtualFree.
+ * vector is itself backed by this allocator.
  */
-#define cvector_clib_malloc  va_malloc
-#define cvector_clib_free    va_free
-#define cvector_clib_calloc  va_calloc
+#define cvector_clib_malloc va_malloc
+#define cvector_clib_free va_free
+#define cvector_clib_calloc va_calloc
 #define cvector_clib_realloc va_realloc
 
 #endif /* ALLOCATOR_H_ */
