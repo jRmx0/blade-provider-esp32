@@ -6,7 +6,7 @@
  * record_op() after it completes its primary work.  record_op() queries
  * the ESP-IDF heap and appends a baseline-relative sample to the
  * internal cvector.  The reentrancy guard inside record_op() is
- * necessary because cvector_push_back may itself invoke va_realloc,
+ * necessary because cvector_push_back may itself invoke hc_realloc,
  * which would otherwise recurse back into record_op() unboundedly.
  */
 #include "allocator.h"
@@ -20,21 +20,21 @@ static void record_op(void);
  * Core allocators
  * -------------------------------------------------------------------------- */
 
-void *va_malloc(size_t size)
+void *hc_malloc(size_t size)
 {
     void *ptr = heap_caps_malloc(size, MALLOC_CAP_DEFAULT);
     record_op();
     return ptr;
 }
 
-void va_free(void *ptr)
+void hc_free(void *ptr)
 {
     if (ptr)
         heap_caps_free(ptr);
     record_op();
 }
 
-void *va_calloc(size_t count, size_t size)
+void *hc_calloc(size_t count, size_t size)
 {
     /* heap_caps_calloc guarantees zero-filled memory, matching the
      * previous MEM_COMMIT behaviour. */
@@ -43,10 +43,10 @@ void *va_calloc(size_t count, size_t size)
     return ptr;
 }
 
-void *va_realloc(void *ptr, size_t new_size)
+void *hc_realloc(void *ptr, size_t new_size)
 {
     if (!ptr)
-        return va_malloc(new_size);
+        return hc_malloc(new_size);
 
     void *new_ptr = heap_caps_malloc(new_size, MALLOC_CAP_DEFAULT);
     if (!new_ptr)
@@ -74,28 +74,28 @@ void *va_realloc(void *ptr, size_t new_size)
  * Copy + memory ops
  * -------------------------------------------------------------------------- */
 
-void *va_memset(void *ptr, int value, size_t size)
+void *hc_memset(void *ptr, int value, size_t size)
 {
     void *result = memset(ptr, value, size);
     record_op();
     return result;
 }
 
-void *va_memcpy(void *dst, const void *src, size_t size)
+void *hc_memcpy(void *dst, const void *src, size_t size)
 {
     void *result = memcpy(dst, src, size);
     record_op();
     return result;
 }
 
-void *va_memmove(void *dst, const void *src, size_t size)
+void *hc_memmove(void *dst, const void *src, size_t size)
 {
     void *result = memmove(dst, src, size);
     record_op();
     return result;
 }
 
-char *va_strdup(const char *str)
+char *hc_strdup(const char *str)
 {
     if (!str)
         return NULL;
@@ -108,7 +108,7 @@ char *va_strdup(const char *str)
     return dst;
 }
 
-char *va_strndup(const char *str, size_t n)
+char *hc_strndup(const char *str, size_t n)
 {
     if (!str)
         return NULL;
@@ -149,7 +149,7 @@ static long g_baseline = 0;
  * a no-op when tracking is disabled.
  *
  * The static @c recording flag prevents unbounded recursion: cvector_push_back
- * may internally call va_realloc (to grow the vector's backing region), which
+ * may internally call hc_realloc (to grow the vector's backing region), which
  * itself calls record_op().  The guard causes the nested call to return
  * immediately, so only the outermost invocation records a sample.
  *
@@ -176,28 +176,28 @@ static void record_op(void)
  * Tracking API
  * -------------------------------------------------------------------------- */
 
-void va_tracking_enable(void) { g_tracking_enabled = 1; }
-void va_tracking_disable(void) { g_tracking_enabled = 0; }
-int va_tracking_is_enabled(void) { return g_tracking_enabled; }
+void hc_tracking_enable(void) { g_tracking_enabled = 1; }
+void hc_tracking_disable(void) { g_tracking_enabled = 0; }
+int hc_tracking_is_enabled(void) { return g_tracking_enabled; }
 
-void va_tracking_set_baseline(void)
+void hc_tracking_set_baseline(void)
 {
     long usage = get_mem_usage();
     g_baseline = (usage >= 0) ? usage : 0;
 }
 
-long va_get_baseline(void) { return g_baseline; }
+long hc_get_baseline(void) { return g_baseline; }
 
-long *va_get_tracking_data(void) { return g_tracking_vec; }
-size_t va_get_tracking_count(void) { return cvector_size(g_tracking_vec); }
+long *hc_get_tracking_data(void) { return g_tracking_vec; }
+size_t hc_get_tracking_count(void) { return cvector_size(g_tracking_vec); }
 
-long va_get_last_tracking_value(void)
+long hc_get_last_tracking_value(void)
 {
     size_t count = cvector_size(g_tracking_vec);
     return count > 0 ? g_tracking_vec[count - 1] : 0;
 }
 
-void va_free_tracking_data(void)
+void hc_free_tracking_data(void)
 {
     cvector_free(g_tracking_vec);
     g_tracking_vec = NULL;

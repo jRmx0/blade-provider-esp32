@@ -29,17 +29,17 @@
  * @param size Number of bytes to allocate.
  * @return Pointer to the allocated block, or NULL on failure.
  */
-void *va_malloc(size_t size);
+void *hc_malloc(size_t size);
 
 /**
  * @brief Release a block previously obtained from this allocator.
  *
  * Calls VirtualFree with MEM_RELEASE.  Passing NULL is a no-op.
  *
- * @param ptr Pointer returned by va_malloc / va_calloc / va_realloc,
+ * @param ptr Pointer returned by hc_malloc / hc_calloc / hc_realloc,
  *            or NULL.
  */
-void va_free(void *ptr);
+void hc_free(void *ptr);
 
 /**
  * @brief Allocate a zero-initialised array of @p count × @p size bytes.
@@ -51,7 +51,7 @@ void va_free(void *ptr);
  * @param size  Size of each element in bytes.
  * @return Pointer to the allocated block, or NULL on failure.
  */
-void *va_calloc(size_t count, size_t size);
+void *hc_calloc(size_t count, size_t size);
 
 /**
  * @brief Resize an existing allocation to @p new_size bytes.
@@ -65,14 +65,14 @@ void *va_calloc(size_t count, size_t size);
  *                   working-set contribution.
  *   3. *settle* — the old region is released and working set drops.
  *
- * If @p ptr is NULL the call is equivalent to va_malloc(@p new_size).
+ * If @p ptr is NULL the call is equivalent to hc_malloc(@p new_size).
  *
  * @param ptr      Existing allocation to resize, or NULL.
  * @param new_size Desired size in bytes.
  * @return Pointer to the resized block, or NULL on failure.
  *         The original block is left untouched when NULL is returned.
  */
-void *va_realloc(void *ptr, size_t new_size);
+void *hc_realloc(void *ptr, size_t new_size);
 
 /* ---- copy + memory ops ---- */
 
@@ -87,7 +87,7 @@ void *va_realloc(void *ptr, size_t new_size);
  * @param size  Number of bytes to fill.
  * @return @p ptr.
  */
-void *va_memset(void *ptr, int value, size_t size);
+void *hc_memset(void *ptr, int value, size_t size);
 
 /**
  * @brief Copy a non-overlapping memory region.
@@ -100,7 +100,7 @@ void *va_memset(void *ptr, int value, size_t size);
  * @param size Number of bytes to copy.
  * @return @p dst.
  */
-void *va_memcpy(void *dst, const void *src, size_t size);
+void *hc_memcpy(void *dst, const void *src, size_t size);
 
 /**
  * @brief Copy a potentially-overlapping memory region.
@@ -113,26 +113,26 @@ void *va_memcpy(void *dst, const void *src, size_t size);
  * @param size Number of bytes to copy.
  * @return @p dst.
  */
-void *va_memmove(void *dst, const void *src, size_t size);
+void *hc_memmove(void *dst, const void *src, size_t size);
 
 /**
  * @brief Duplicate a null-terminated string into a VirtualAlloc region.
  *
  * Unlike the CRT strdup, the returned pointer must be freed with
- * va_free, not free().
+ * hc_free, not free().
  *
  * @param str String to duplicate, or NULL.
  * @return Pointer to the duplicated string, or NULL if @p str is NULL
  *         or if the allocation fails.
  */
-char *va_strdup(const char *str);
+char *hc_strdup(const char *str);
 
 /**
  * @brief Duplicate at most @p n characters of a string into a
  *        VirtualAlloc region.
  *
  * The result is always null-terminated.  Unlike the CRT strndup, the
- * returned pointer must be freed with va_free, not free().
+ * returned pointer must be freed with hc_free, not free().
  *
  * @param str String to duplicate, or NULL.
  * @param n   Maximum number of characters to copy (excluding the
@@ -140,7 +140,7 @@ char *va_strdup(const char *str);
  * @return Pointer to the duplicated string, or NULL if @p str is NULL
  *         or if the allocation fails.
  */
-char *va_strndup(const char *str, size_t n);
+char *hc_strndup(const char *str, size_t n);
 
 /* ---- memory usage query ---- */
 
@@ -161,7 +161,7 @@ long get_mem_usage(void);
  * Recording is enabled by default at program start.  Each allocator
  * call appends one sample to the internal tracking vector.
  */
-void va_tracking_enable(void);
+void hc_tracking_enable(void);
 
 /**
  * @brief Disable working-set snapshot recording.
@@ -169,13 +169,13 @@ void va_tracking_enable(void);
  * While disabled, allocator calls still perform their work but do not
  * append samples to the tracking vector.
  */
-void va_tracking_disable(void);
+void hc_tracking_disable(void);
 
 /**
  * @brief Return non-zero if tracking is currently enabled.
  * @return 1 if enabled, 0 if disabled.
  */
-int va_tracking_is_enabled(void);
+int hc_tracking_is_enabled(void);
 
 /**
  * @brief Capture the current working-set size as the baseline.
@@ -184,14 +184,14 @@ int va_tracking_is_enabled(void);
  * this baseline (sample = working_set − baseline).  Call this once
  * before the code under measurement to normalise the series.
  */
-void va_tracking_set_baseline(void);
+void hc_tracking_set_baseline(void);
 
 /**
  * @brief Return the baseline working-set size captured by the most
- *        recent call to va_tracking_set_baseline().
+ *        recent call to hc_tracking_set_baseline().
  * @return Baseline in bytes, or 0 if no baseline has been set.
  */
-long va_get_baseline(void);
+long hc_get_baseline(void);
 
 /**
  * @brief Return a pointer to the raw tracking sample array.
@@ -199,34 +199,34 @@ long va_get_baseline(void);
  * Each element is a signed long representing the working-set delta in
  * bytes relative to the baseline (-1 indicates a failed query).
  * The pointer is valid until the next allocator call that triggers a
- * cvector reallocation, or until va_free_tracking_data() is called.
- * Do NOT pass this pointer to free() or va_free() directly.
+ * cvector reallocation, or until hc_free_tracking_data() is called.
+ * Do NOT pass this pointer to free() or hc_free() directly.
  *
  * @return Pointer to the first sample, or NULL if no samples exist.
  */
-long *va_get_tracking_data(void);
+long *hc_get_tracking_data(void);
 
 /**
  * @brief Return the number of samples currently in the tracking vector.
  * @return Sample count as size_t.
  */
-size_t va_get_tracking_count(void);
+size_t hc_get_tracking_count(void);
 
 /**
  * @brief Return the most recently recorded tracking sample.
  * @return Last sample value in bytes, or 0 if the vector is empty.
  */
-long va_get_last_tracking_value(void);
+long hc_get_last_tracking_value(void);
 
 /**
  * @brief Release the memory used by the internal tracking vector and
  *        reset the sample count to zero.
  *
- * After this call va_get_tracking_data() returns NULL and
- * va_get_tracking_count() returns 0.  Recording continues normally if
+ * After this call hc_get_tracking_data() returns NULL and
+ * hc_get_tracking_count() returns 0.  Recording continues normally if
  * tracking is still enabled.
  */
-void va_free_tracking_data(void);
+void hc_free_tracking_data(void);
 
 /**
  * @note The defines below redirect the cvector library to use this
@@ -234,9 +234,9 @@ void va_free_tracking_data(void);
  * (before any inclusion of cvector.h) so that the internal tracking
  * vector is itself backed by this allocator.
  */
-#define cvector_clib_malloc va_malloc
-#define cvector_clib_free va_free
-#define cvector_clib_calloc va_calloc
-#define cvector_clib_realloc va_realloc
+#define cvector_clib_malloc hc_malloc
+#define cvector_clib_free hc_free
+#define cvector_clib_calloc hc_calloc
+#define cvector_clib_realloc hc_realloc
 
 #endif /* ALLOCATOR_H_ */
