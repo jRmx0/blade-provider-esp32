@@ -50,6 +50,13 @@ static esp_err_t health_get_handler(httpd_req_t *req)
     return httpd_resp_send(req, body, HTTPD_RESP_USE_STRLEN);
 }
 
+/* GET /favicon.ico — silence browser auto-requests */
+static esp_err_t favicon_get_handler(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "404 Not Found");
+    return httpd_resp_send(req, NULL, 0);
+}
+
 /* OPTIONS (wildcard) — CORS preflight */
 static esp_err_t options_handler(httpd_req_t *req)
 {
@@ -66,6 +73,12 @@ static const httpd_uri_t uri_health_get = {
     .uri = "/health",
     .method = HTTP_GET,
     .handler = health_get_handler,
+};
+
+static const httpd_uri_t uri_favicon_get = {
+    .uri = "/favicon.ico",
+    .method = HTTP_GET,
+    .handler = favicon_get_handler,
 };
 
 static const httpd_uri_t uri_options = {
@@ -93,6 +106,7 @@ void http_server_start(void)
     }
 
     httpd_register_uri_handler(s_server, &uri_health_get);
+    httpd_register_uri_handler(s_server, &uri_favicon_get);
     httpd_register_uri_handler(s_server, &uri_options);
 
     ESP_LOGI(TAG, "HTTP server started — service: %s", CONFIG_HTTP_SERVICE_NAME);
